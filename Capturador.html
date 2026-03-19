@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #1a1a1a; color: white; margin: 0; padding: 15px; }
+    .header { text-align: center; border-bottom: 2px solid #333; padding-bottom: 10px; }
+    #reloj { font-family: 'Courier New', Courier, monospace; font-size: 54px; color: #00ff00; font-weight: bold; text-shadow: 0 0 10px #00ff00; margin: 10px 0; }
+    .container { display: flex; flex-direction: column; align-items: center; }
+    
+    .btn-meta {
+      width: 100%; padding: 25px; font-size: 26px; font-weight: bold; border-radius: 10px;
+      border: none; background: linear-gradient(145deg, #ff4b2b, #ff416c); color: white;
+      cursor: pointer; box-shadow: 0 5px 15px rgba(255, 65, 108, 0.4); margin-bottom: 10px;
+    }
+    .btn-meta:active { transform: translateY(3px); box-shadow: none; background: #c0392b; }
+    
+    #indicadorCola { color: #ffeb3b; font-weight: bold; font-size: 16px; margin-bottom: 10px; height: 22px; text-align: center;}
+    
+    .input-box { background: #333; padding: 20px; border-radius: 8px; width: 85%; text-align: center; border: 2px solid #00d4ff; margin-bottom: 10px; transition: 0.2s;}
+    
+    .input-box.peligro-out { background: #4a0000; border: 4px solid #ff4b2b; animation: shake 0.5s; }
+    @keyframes shake { 0% { transform: translateX(0); } 25% { transform: translateX(5px); } 50% { transform: translateX(-5px); } 75% { transform: translateX(5px); } 100% { transform: translateX(0); } }
+    
+    #alertaOUT { color: #ff4b2b; font-size: 18px; font-weight: bold; display: none; margin-bottom: 5px; text-transform: uppercase;}
+
+    .input-row { display: flex; gap: 10px; align-items: stretch; margin-top: 10px; }
+    input.main-input { flex: 1; font-size: 36px; text-align: center; background: #222; color: #fff; border: none; border-radius: 5px; outline: none; padding: 5px 0;}
+    input.main-input:focus { background: #111; }
+    
+    .btn-ok {
+      background: #00ff00; color: #000; border: none; border-radius: 5px; font-size: 24px;
+      font-weight: bold; cursor: pointer; padding: 0 25px; box-shadow: 0 0 10px rgba(0, 255, 0, 0.4);
+      transition: 0.1s;
+    }
+    .btn-ok:active { transform: scale(0.95); background: #00cc00; }
+    
+    .history-container { width: 100%; max-height: 250px; overflow-y: auto; margin-top: 10px; border-top: 1px solid #444;}
+    .history { width: 100%; font-size: 14px; border-collapse: collapse; }
+    .history th { color: #888; text-align: left; padding: 8px 5px; position: sticky; top: 0; background: #1a1a1a; z-index: 1;}
+    .history td { padding: 10px 5px; border-bottom: 1px dotted #333; }
+    
+    .edit-dorsal { 
+      background: transparent; border: 1px dashed transparent; color: #00d4ff; 
+      font-weight: bold; font-size: 18px; width: 60px; text-align: left; cursor: pointer; padding: 2px;
+    }
+    .edit-dorsal:focus { background: #222; border: 1px solid #00d4ff; color: white; cursor: text; outline: none; }
+    
+    .error-row { border-left: 4px solid #ff4b2b; background: rgba(255,0,0,0.05); }
+    .btn-undo { width: 100%; padding: 8px; font-size: 12px; background: #333; color: #ccc; border: 1px solid #555; border-radius: 5px; cursor: pointer; margin-top: 10px;}
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div id="reloj">00:00:00.0</div>
+    <div style="color: #888; font-size: 12px; letter-spacing: 2px;">TIEMPO DE CARRERA</div>
+  </div>
+
+  <div class="container">
+    <button class="btn-meta" onclick="capturarInstante()">¡MARCAR LLEGADA!</button>
+    <div id="indicadorCola"></div>
+    
+    <div class="input-box" id="boxDorsal" style="display:none;">
+      <div id="alertaOUT">⚠️ ¡ESTE CORREDOR YA ESTÁ OUT! ⚠️</div>
+      <div style="color: #aaa; font-size: 12px; letter-spacing: 1px;">DORSAL PARA ESTE TIEMPO:</div>
+      <div id="labelTiempo" style="font-size: 28px; color: #00d4ff; font-weight: bold; margin: 5px 0;"></div>
+      
+      <div class="input-row">
+        <input type="number" id="inputDorsal" class="main-input" placeholder="000" onkeypress="procesarDorsalKey(event)" oninput="chequearPeligro()">
+        <button class="btn-ok" onclick="guardarDorsal()">✔️ OK</button>
+      </div>
+    </div>
+
+    <div class="history-container">
+      <table class="history">
+        <thead><tr><th>TIEMPO</th><th>DORSAL</th><th>CORREDOR</th></tr></thead>
+        <tbody id="listaLlegadas"></tbody>
+      </table>
+    </div>
+    
+    <button class="btn-undo" onclick="deshacerFila()">⏪ Deshacer último registro</button>
+  </div>
+
+  <script>
+    const inicioMs = Number(<?= inicioCarrera ?>);
+    let colaTiempos = []; 
+    let registroActivo = null; 
+    let listaDorsalesOut = []; 
+
+    setInterval(() => {
+      google.script.run.withSuccessHandler((datos) => {
+        listaDorsalesOut = datos.outs.map(String);
+      }).getDatosXCOEnVivo();
+    }, 4000);
+
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function reproducirBeep() {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const oscillator = audioCtx.createOscillator();
+      const gainNode = audioCtx.createGain();
+      oscillator.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+      oscillator.type = 'square'; 
+      oscillator.frequency.value = 1200; 
+      gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime); 
+      gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1); 
+      oscillator.start(audioCtx.currentTime);
+      oscillator.stop(audioCtx.currentTime + 0.1);
+    }
+
+    function decir(texto) {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel(); 
+        const utterance = new SpeechSynthesisUtterance(texto);
+        utterance.lang = 'es-ES';
+        utterance.rate = 1.3;
+        window.speechSynthesis.speak(utterance);
+      }
+    }
+
+    setInterval(() => {
+      const diff = new Date().getTime() - inicioMs;
+      document.getElementById('reloj').innerText = formatearTiempo(diff);
+    }, 100);
+
+    function formatearTiempo(ms) {
+      if (ms < 0) return "00:00:00.0";
+      let h = Math.floor(ms / 3600000);
+      let m = Math.floor((ms % 3600000) / 60000);
+      let s = Math.floor((ms % 60000) / 1000);
+      let d = Math.floor((ms % 1000) / 100);
+      return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${d}`;
+    }
+
+    function capturarInstante() {
+      reproducirBeep();
+      const ahora = new Date().getTime();
+      colaTiempos.push({ ms: ahora, texto: formatearTiempo(ahora - inicioMs) });
+      actualizarUICola();
+      verificarCola();
+    }
+
+    function actualizarUICola() {
+      const indicador = document.getElementById('indicadorCola');
+      if (colaTiempos.length > 0) {
+        indicador.innerText = `⚠️ ${colaTiempos.length} tiempo(s) en espera`;
+      } else {
+        indicador.innerText = "";
+      }
+    }
+
+    function verificarCola() {
+      if (registroActivo !== null) return; 
+      if (colaTiempos.length === 0) {
+        document.getElementById('boxDorsal').style.display = 'none';
+        return;
+      }
+      registroActivo = colaTiempos.shift(); 
+      actualizarUICola();
+      
+      document.getElementById('labelTiempo').innerText = registroActivo.texto;
+      document.getElementById('boxDorsal').style.display = 'block';
+      
+      document.getElementById('boxDorsal').classList.remove('peligro-out');
+      document.getElementById('alertaOUT').style.display = 'none';
+
+      setTimeout(() => document.getElementById('inputDorsal').focus(), 50);
+    }
+
+    function chequearPeligro() {
+      const val = document.getElementById('inputDorsal').value;
+      const box = document.getElementById('boxDorsal');
+      const txtAlerta = document.getElementById('alertaOUT');
+      
+      if(val && listaDorsalesOut.includes(val)) {
+        box.classList.add('peligro-out');
+        txtAlerta.style.display = 'block';
+      } else {
+        box.classList.remove('peligro-out');
+        txtAlerta.style.display = 'none';
+      }
+    }
+
+    function procesarDorsalKey(e) {
+      if(e.key === 'Enter') guardarDorsal();
+    }
+
+    function guardarDorsal() {
+      const input = document.getElementById('inputDorsal');
+      const dorsal = input.value;
+      if(!dorsal) return; 
+
+      decir("Número " + dorsal);
+
+      const tiempoActual = registroActivo.texto;
+      const msActual = registroActivo.ms;
+
+      input.value = "";
+      registroActivo = null; 
+      verificarCola(); 
+
+      google.script.run
+        .withSuccessHandler((res) => {
+          const tabla = document.getElementById('listaLlegadas');
+          const claseError = res.status === "ERROR" ? "error-row" : "";
+          const colorGiro = res.cortado80 ? '#ff4b2b' : '#00ff00';
+          
+          const fila = `<tr class="${claseError}" id="fila-${msActual}">
+                          <td><b>${tiempoActual}</b></td>
+                          <td><input type="number" class="edit-dorsal" value="${dorsal}" data-ts="${msActual}" onchange="editarDorsal(this)" onfocus="this.select()"></td>
+                          <td>
+                            <div style="font-weight: bold; color: ${colorGiro}; font-size: 13px;">${res.giroTxt}</div>
+                            <div id="info-${msActual}" style="font-size: 11px; color: #aaa;">${res.nombre} - ${res.categoria}</div>
+                          </td>
+                        </tr>`;
+          
+          tabla.innerHTML = fila + tabla.innerHTML;
+        })
+        .registrarEnSheet(dorsal, tiempoActual, msActual);
+    }
+
+    function editarDorsal(inputElement) {
+      const nuevoDorsal = inputElement.value;
+      const timestampId = inputElement.getAttribute("data-ts");
+      const divInfo = document.getElementById("info-" + timestampId);
+      const fila = document.getElementById("fila-" + timestampId);
+
+      if(!nuevoDorsal) return;
+
+      divInfo.innerText = "Actualizando...";
+      divInfo.style.color = "#ffeb3b";
+      decir("Corregido al " + nuevoDorsal);
+
+      google.script.run
+        .withSuccessHandler((res) => {
+          divInfo.innerText = `${res.nombre} - ${res.categoria}`;
+          divInfo.style.color = "#aaa";
+          if(res.status === "ERROR") fila.classList.add("error-row");
+          else fila.classList.remove("error-row");
+        })
+        .actualizarRegistro(timestampId, nuevoDorsal);
+    }
+
+    function deshacerFila() {
+      const tabla = document.getElementById('listaLlegadas');
+      if (tabla.rows.length > 0) {
+        tabla.deleteRow(0);
+        google.script.run.deshacerUltimoRegistro();
+      }
+    }
+  </script>
+</body>
+</html>
